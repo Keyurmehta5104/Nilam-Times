@@ -1161,16 +1161,17 @@
     max-height: none !important;
     overflow: visible !important;
     align-items: flex-start !important;
-    /* Full printable width so the zoomed bill can be centred in it */
-    width: 100% !important;
+    /* Centre the zoomed bill: printable width is 190mm, zoomed bill is 171mm
+       (190 x 0.90), so 9.5mm on the left. Padding on this un-zoomed wrapper keeps
+       the bill's own zoom untouched (margin:auto on the zoomed bill broke the zoom
+       in iOS Safari and spilled each copy onto 2 pages). */
+    padding-left: 9.5mm !important;
   }
 
   html.ios-device .bill-page {
     /* main.tsx injects @page { margin: 10mm } for iOS → printable 190×277 mm.
        zoom: 0.90 → 189×267 mm — fits both width and height with margin to spare. */
     zoom: 0.90 !important;
-    /* Centre the shrunken bill horizontally (it was pinned to the left edge) */
-    margin: 0 auto !important;
   }
 
   .bill-page-inner {
