@@ -4,7 +4,6 @@ import {
   calculateInvoiceTotals,
   formatMoney,
   formatQuantity,
-  formatRoundOff,
   roundMoney,
 } from "@/utils/money";
 
@@ -44,6 +43,25 @@ const DEFAULT_UNIT = "PIC";
 const INVOICE_PREFIX = "GT/";
 const TOTAL_VISUAL_ROWS = 16;
 const TOP_STRIP_LABEL = "Debit Memo";
+
+// Column widths (%). Sr+Product+HSN+Unit = 58 (lines up with the details split),
+// +Qty = 67.2 (lines up with the Sub Total / summary split) — same as the sample bill.
+const ITEM_COLUMNS = [5, 36, 10, 7, 9.2, 10.8, 7, 15];
+const itemColGroup = (
+  <colgroup>
+    {ITEM_COLUMNS.map((w, i) => (
+      <col key={i} style={{ width: `${w}%` }} />
+    ))}
+  </colgroup>
+);
+
+// Amounts are printed without thousand separators (e.g. 56143.80), as in the sample bill;
+// only the Grand Total uses Indian grouping (66,250.00).
+const formatPlain = (value: number) => roundMoney(value).toFixed(2);
+const formatPlainRoundOff = (value: number) => {
+  const rounded = roundMoney(value);
+  return `${rounded < 0 ? "-" : ""}${Math.abs(rounded).toFixed(2)}`;
+};
 
 const isFilledItem = (item?: InvoiceItem) =>
   !!item &&
@@ -114,13 +132,16 @@ const InvoiceSheet = ({
   const totalGstWords =
     totalGstAmount > 0
       ? numberToWords(totalGstAmount)
+        .replace(/ Rupees and /, " And ") // "Five And Eighty Eight Paise Only", as in the sample
         .replace(/ Rupees Only$/, "")
         .replace(/ Only$/, " Only")
       : "\u00A0";
 
   const billAmountWords =
     grandTotal > 0
-      ? numberToWords(grandTotal).replace(/ Rupees Only$/, " Only")
+      ? numberToWords(grandTotal)
+        .replace(/ Rupees and /, " And ")
+        .replace(/ Rupees Only$/, " Only")
       : "\u00A0";
 
   const renderField = (
@@ -183,6 +204,7 @@ const InvoiceSheet = ({
       return (
         <textarea
           className={`bill-field-input multiline ${extraClass}`.trim()}
+          rows={field === "customerAddress" ? 3 : 2}
           value={value}
           onChange={(e) => onFieldChange(field, e.target.value)}
           placeholder={placeholder}
@@ -340,6 +362,9 @@ const InvoiceSheet = ({
     );
   };
 
+  // Read-only/print: only show the taxes that apply (e.g. hide IGST 0% on Gujarat bills)
+  const showTax = (percent: number) => !readOnly || percent > 0;
+
   return (
     <div
       className={`bill-page ${copyTypeClass} ${className}`.trim()}
@@ -364,63 +389,54 @@ const InvoiceSheet = ({
         <div className="bill-details">
           <table className="bill-details-table">
             <colgroup>
-              <col style={{ width: "58.2%" }} />
-              <col style={{ width: "41.8%" }} />
+              <col style={{ width: "58%" }} />
+              <col style={{ width: "42%" }} />
             </colgroup>
             <tbody>
               <tr>
                 <td className="bill-details-cell">
-                  <table className="bill-inner-table bill-party-table">
-                    <tbody>
-                      <tr>
-                        <td className="bill-label strong">M/s.</td>
-                        <td className="bill-colon strong">:</td>
-                        <td>
-                          {renderField("customerName", data.customerName, {
-                            className: "bold uppercase",
-                          })}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="bill-label top">&nbsp;</td>
-                        <td className="bill-colon top">&nbsp;</td>
-                        <td>
-                          {renderField("customerAddress", data.customerAddress, {
-                            multiline: true,
-                            className: "uppercase",
-                          })}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="bill-label">Place of Supply</td>
-                        <td className="bill-colon">:</td>
-                        <td>{renderField("placeOfSupply", data.placeOfSupply)}</td>
-                      </tr>
-                      <tr>
-                        <td className="bill-label">GSTIN No.</td>
-                        <td className="bill-colon">:</td>
-                        <td>{renderField("customerGstin", data.customerGstin, { className: "uppercase" })}</td>
-                      </tr>
-                      <tr>
-                        <td className="bill-label">State</td>
-                        <td className="bill-colon">:</td>
-                        <td>
-                          <div className="bill-inline-pair">
-                            <div className="bill-inline-pair-group state-group">
-                              {renderField("customerState", data.customerState, { className: "text-[10px]" })}
-                            </div>
-                            <div className="bill-inline-pair-group code-group">
-                              <span className="bill-inline-label">Code</span>
-                              <span className="bill-inline-colon">:</span>
-                              <div className="bill-inline-pair-field">
-                                {renderField("customerCode", data.customerCode, { className: "text-[10px]" })}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                  {/* Label | colon | value grid: every value starts at the same point */}
+                  <div className="bill-party">
+                    <span className="bill-party-label plain">M/s.</span>
+                    <span className="bill-party-colon plain">:</span>
+                    <div className="bill-party-value bill-party-name">
+                      {renderField("customerName", data.customerName, {
+                        className: "uppercase",
+                      })}
+                    </div>
+
+                    <div className="bill-party-value bill-party-address">
+                      {renderField("customerAddress", data.customerAddress, {
+                        multiline: true,
+                        className: "uppercase",
+                      })}
+                    </div>
+
+                    <span className="bill-party-label">Place of Supply</span>
+                    <span className="bill-party-colon">:</span>
+                    <div className="bill-party-value">
+                      {renderField("placeOfSupply", data.placeOfSupply)}
+                    </div>
+
+                    <span className="bill-party-label">GSTIN No.</span>
+                    <span className="bill-party-colon">:</span>
+                    <div className="bill-party-value serif">
+                      {renderField("customerGstin", data.customerGstin, { className: "uppercase" })}
+                    </div>
+
+                    <span className="bill-party-label">State</span>
+                    <span className="bill-party-colon">:</span>
+                    <div className="bill-party-value bill-party-state">
+                      <div className="bill-party-state-name">
+                        {renderField("customerState", data.customerState)}
+                      </div>
+                      <span className="bill-party-label">Code</span>
+                      <span className="bill-party-colon">:</span>
+                      <div className="bill-party-code">
+                        {renderField("customerCode", data.customerCode)}
+                      </div>
+                    </div>
+                  </div>
                 </td>
 
                 <td className="bill-details-cell">
@@ -477,26 +493,17 @@ const InvoiceSheet = ({
 
         <div className="bill-items-section">
           <table className="bill-items-table">
-            <colgroup>
-              <col style={{ width: "5%" }} />
-              <col style={{ width: "38%" }} />
-              <col style={{ width: "12%" }} />
-              <col style={{ width: "9%" }} />
-              <col style={{ width: "10%" }} />
-              <col style={{ width: "9%" }} />
-              <col style={{ width: "6%" }} />
-              <col style={{ width: "11%" }} />
-            </colgroup>
+            {itemColGroup}
             <thead>
               <tr>
-                <th>Sr No</th>
+                <th>SrNo</th>
                 <th className="left">Product Name</th>
                 <th>HSN/SAC</th>
-                <th>UNIT</th>
+                <th>Unit</th>
                 <th>Qty</th>
                 <th>Rate</th>
                 <th>GST%</th>
-                <th className="right">Amount</th>
+                <th>Amount</th>
               </tr>
             </thead>
             <tbody>
@@ -524,7 +531,7 @@ const InvoiceSheet = ({
                         : "\u00A0"}
                     </td>
 
-                    <td className="center">
+                    <td className="left">
                       {item
                         ? readOnly
                           ? filled
@@ -535,7 +542,7 @@ const InvoiceSheet = ({
                             "hsnCode",
                             item.hsnCode || DEFAULT_HSN_CODE,
                             "text",
-                            "center"
+                            "left"
                           )
                         : "\u00A0"}
                     </td>
@@ -556,7 +563,7 @@ const InvoiceSheet = ({
                         : "\u00A0"}
                     </td>
 
-                    <td className="center">
+                    <td className="right">
                       {item
                         ? readOnly
                           ? filled
@@ -567,7 +574,7 @@ const InvoiceSheet = ({
                             "qty",
                             item.qty || "",
                             "number",
-                            "center"
+                            "right"
                           )
                         : "\u00A0"}
                     </td>
@@ -576,7 +583,7 @@ const InvoiceSheet = ({
                       {item
                         ? readOnly
                           ? filled
-                            ? formatMoney(item.rate)
+                            ? formatPlain(item.rate)
                             : "\u00A0"
                           : renderItemField(
                             item,
@@ -600,7 +607,7 @@ const InvoiceSheet = ({
                     </td>
 
                     <td className="right">
-                      {filled && item ? formatMoney(item.amount) : "\u00A0"}
+                      {filled && item ? formatPlain(item.amount) : "\u00A0"}
                     </td>
                   </tr>
                 );
@@ -608,7 +615,8 @@ const InvoiceSheet = ({
 
               {readOnly ? (
                 <tr className="bill-item-filler">
-                  <td /><td /><td /><td /><td /><td /><td /><td />
+                  <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
+                  <td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td><td>&nbsp;</td>
                 </tr>
               ) : (
                 Array.from({ length: blankRows }).map((_, index) => (
@@ -628,109 +636,115 @@ const InvoiceSheet = ({
           </table>
         </div>
 
-        {/* Totals strip: kept outside the clipped items area so it is always visible */}
-        <div className="bill-row-split bill-items-total">
-          <div className="bill-col-left border-r-black bill-items-total-label">
-            Total Qty
-          </div>
-          <div className="bill-col-right">
-            {totalQty > 0 ? formatQuantity(totalQty) : " "}
-          </div>
-        </div>
+        {/* Totals row: separate table (outside the clipped items area so it is always
+            visible) using the same columns, so the vertical lines continue through it */}
+        <table className="bill-items-table bill-items-total-table">
+          {itemColGroup}
+          <tbody>
+            <tr>
+              <td colSpan={4} className="right">Total Qty</td>
+              <td className="right">{totalQty > 0 ? formatQuantity(totalQty) : "\u00A0"}</td>
+              {/* Non-empty cells: some browsers skip borders of empty cells when printing */}
+              <td>&nbsp;</td>
+              <td>&nbsp;</td>
+              <td>&nbsp;</td>
+            </tr>
+          </tbody>
+        </table>
 
         <div className="bill-bottom-section-v2">
           {/* Row 1 */}
-          <div className="bill-row-split border-b-black bg-grey">
-            <div className="bill-col-left border-r-black strong font-size-9">
+          <div className="bill-row-split bg-grey">
+            <div className="bill-col-left bill-company-gstin strong">
               GSTIN No. : {COMPANY_GSTIN}
             </div>
-            <div className="bill-col-right flex-between strong font-size-9">
+            <div className="bill-col-right bill-line-left flex-between strong">
               <span>Sub Total</span>
-              <span>{subtotal > 0 ? formatMoney(subtotal) : "\u00A0"}</span>
+              <span>{subtotal > 0 ? formatPlain(subtotal) : "\u00A0"}</span>
             </div>
           </div>
 
-          {/* Row 2 */}
-          <div className="bill-row-split border-b-black">
-            <div className="bill-col-left border-r-black space-y-0.5">
-              <div><span className="strong">Bank Name :</span> {BANK_NAME}</div>
-              <div><span className="strong">A/c. No. :</span> {BANK_ACCOUNT}</div>
-              <div><span className="strong">RTGS/IFSC Code :</span> {BANK_IFSC}</div>
-            </div>
-            <div className="bill-col-right"></div>
-          </div>
-
-          {/* Row 3 */}
-          <div className="bill-row-split border-b-black">
-            {/* Left: Words */}
-            <div className="bill-col-left border-r-black flex flex-col justify-around py-2">
-              <div className="leading-tight">
-                <span className="strong">Total GST :</span>
-                <span className="italic ml-2">{totalGstWords}</span>
+          {/* Bank details + amounts in words (left) | tax breakdown (right) */}
+          <div className="bill-row-split bill-line-top">
+            <div className="bill-col-left bill-col-stack">
+              <div className="bill-bank">
+                <span className="strong">Bank Name</span><span className="strong">:</span><span>{BANK_NAME}</span>
+                <span className="strong">Bank A/c. No.</span><span className="strong">:</span><span>{BANK_ACCOUNT}</span>
+                <span className="strong">RTGS/IFSC Code</span><span className="strong">:</span><span>{BANK_IFSC}</span>
               </div>
-              <div className="leading-tight mt-2">
-                <span className="strong">Bill Amount :</span>
-                <span className="italic ml-2">{billAmountWords}</span>
+              <div className="bill-words bill-line-top">
+                <div>
+                  <span className="bill-words-label strong">Total GST :</span>
+                  <span className="italic">{totalGstWords}</span>
+                </div>
+                <div>
+                  <span className="bill-words-label strong">Bill Amount :</span>
+                  <span className="italic">{billAmountWords}</span>
+                </div>
               </div>
             </div>
 
-            {/* Right: Taxes */}
-            <div className="bill-col-right space-y-1 py-1">
-              <div className="flex-between strong font-size-10">
+            <div className="bill-col-right bill-line-left bill-tax-block">
+              <div className="flex-between strong">
                 <span>Taxable Amount</span>
-                <span>{subtotal > 0 ? formatMoney(subtotal) : "\u00A0"}</span>
+                <span>{subtotal > 0 ? formatPlain(subtotal) : "\u00A0"}</span>
               </div>
-              <div className="bill-tax-row-new">
-                <span className="label">CGST</span>
-                <span className="percent">{renderTaxPercent("cgstPercent", data.cgstPercent)}</span>
-                <span className="amount">{cgstAmount > 0 ? formatMoney(cgstAmount) : "\u00A0"}</span>
-              </div>
-              <div className="bill-tax-row-new">
-                <span className="label">SGST</span>
-                <span className="percent">{renderTaxPercent("sgstPercent", data.sgstPercent)}</span>
-                <span className="amount">{sgstAmount > 0 ? formatMoney(sgstAmount) : "\u00A0"}</span>
-              </div>
-              <div className="bill-tax-row-new">
-                <span className="label">IGST</span>
-                <span className="percent">{renderTaxPercent("igstPercent", data.igstPercent)}</span>
-                <span className="amount">{igstAmount > 0 ? formatMoney(igstAmount) : "\u00A0"}</span>
-              </div>
-              <div className="flex-between font-size-10">
-                <span className="strong">Round Off</span>
-                <span>{subtotal > 0 ? formatRoundOff(roundOff) : "\u00A0"}</span>
+              {showTax(data.cgstPercent) && (
+                <div className="bill-tax-row-new">
+                  <span className="label">CGST</span>
+                  <span className="percent">{renderTaxPercent("cgstPercent", data.cgstPercent)}</span>
+                  <span className="amount">{cgstAmount > 0 ? formatPlain(cgstAmount) : "\u00A0"}</span>
+                </div>
+              )}
+              {showTax(data.sgstPercent) && (
+                <div className="bill-tax-row-new">
+                  <span className="label">SGST</span>
+                  <span className="percent">{renderTaxPercent("sgstPercent", data.sgstPercent)}</span>
+                  <span className="amount">{sgstAmount > 0 ? formatPlain(sgstAmount) : "\u00A0"}</span>
+                </div>
+              )}
+              {showTax(data.igstPercent) && (
+                <div className="bill-tax-row-new">
+                  <span className="label">IGST</span>
+                  <span className="percent">{renderTaxPercent("igstPercent", data.igstPercent)}</span>
+                  <span className="amount">{igstAmount > 0 ? formatPlain(igstAmount) : "\u00A0"}</span>
+                </div>
+              )}
+              <div className="flex-between">
+                <span>ROUND OFF</span>
+                <span>{subtotal > 0 ? formatPlainRoundOff(roundOff) : "\u00A0"}</span>
               </div>
             </div>
           </div>
 
           {/* Row 4 */}
-          <div className="bill-row-split border-b-black">
-            <div className="bill-col-left border-r-black strong py-1 flex items-start">
-              <span className="mr-1">Note :</span>
+          <div className="bill-row-split bill-line-top">
+            <div className="bill-col-left py-1 flex items-start">
+              <span className="mr-1 strong">Note :</span>
               <div className="flex-1">
                 {renderField("note", data.note || "", { multiline: true, className: "text-[8px] leading-tight" })}
               </div>
             </div>
-            <div className="bill-col-right flex-between strong font-size-11 bg-grey">
+            <div className="bill-col-right bill-line-left flex-between bill-grand-total strong bg-grey">
               <span>Grand Total</span>
               <span>{grandTotal > 0 ? formatMoney(grandTotal) : "\u00A0"}</span>
             </div>
           </div>
 
-          {/* Terms Row */}
-          <div className="bill-footer-combined p-2 flex justify-between items-start">
+          {/* Terms + signature */}
+          <div className="bill-footer-combined bill-line-top">
             <div className="bill-terms-area">
-              <div className="strong mb-1">Terms & Condition :</div>
+              <div className="strong">Terms &amp; Condition :</div>
               <ol className="bill-terms-ol-v2 italic">
                 <li>Goods once sold will not be taken back.</li>
-                <li>"Subject to 'RAJKOT' Jurisdiction only. E.&O.E"</li>
                 <li>Interest @18% p.a. will be charged if payment is not made within due date.</li>
                 <li>Our risk and responsibility ceases as soon as the goods leave our premises.</li>
+                <li>"Subject to 'RAJKOT' Jurisdiction only. E.&amp;O.E"</li>
               </ol>
             </div>
-            <div className="bill-sign-area text-right">
-              <div className="strong text-[9px]">For, {COMPANY_NAME}</div>
-              <div className="bill-sign-space-v2"></div>
-              <div className="italic text-[10px]">Proprietor</div>
+            <div className="bill-sign-area">
+              <div>For, {COMPANY_NAME}</div>
+              <div className="italic">(Proprietor)</div>
             </div>
           </div>
         </div>
