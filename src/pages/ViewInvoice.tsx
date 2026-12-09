@@ -18,7 +18,7 @@ const formatInvoiceDate = (value: string) => {
 const ViewInvoice = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { fetchInvoiceWithItems } = useInvoices();
+  const { fetchInvoiceWithItems } = useInvoices({ autoFetch: false });
   const [invoiceData, setInvoiceData] = useState<InvoiceData | null>(null);
   const [loading, setLoading] = useState(true);
   const [isPrinting, setIsPrinting] = useState(false);

@@ -39,7 +39,7 @@ const EditInvoice = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { getOrCreateClient, clients } = useClients();
-  const { fetchInvoiceWithItems, updateInvoice, deleteInvoice } = useInvoices();
+  const { fetchInvoiceWithItems, updateInvoice, deleteInvoice } = useInvoices({ autoFetch: false });
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
   const [saving, setSaving] = useState(false);

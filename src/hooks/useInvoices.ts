@@ -9,11 +9,13 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy
+  orderBy,
+  QueryDocumentSnapshot,
+  DocumentData
 } from "firebase/firestore";
 import { db } from "@/firebase/config";
 import { useToast } from "@/hooks/use-toast";
-import { Client } from "./useClients";
+import { Client, invalidateClientsCache } from "./useClients";
 
 export interface InvoiceItem {
   id: string;
@@ -56,9 +58,56 @@ export interface Invoice {
   clients?: Client;
 }
 
-export const useInvoices = () => {
+// Map a raw Firestore invoice document to an Invoice
+const toInvoice = (id: string, d: any, clients?: Client | null): Invoice => ({
+  id,
+  book_no: d.book_no || null,
+  invoice_no: d.invoice_no || "",
+  invoice_date: d.invoice_date || "",
+  state: d.state || null,
+  code: d.code || null,
+  despatched_by: d.despatched_by || null,
+  lr_number: d.lr_number || null,
+  date_of_supply: d.date_of_supply || null,
+  place_of_supply: d.place_of_supply || null,
+  customer_address: d.customer_address || null,
+  customer_gstin: d.customer_gstin || null,
+  customer_state: d.customer_state || null,
+  customer_code: d.customer_code || null,
+  client_id: d.client_id || "",
+  subtotal: Number(d.subtotal) || 0,
+  cgst_percent: Number(d.cgst_percent) || 0,
+  sgst_percent: Number(d.sgst_percent) || 0,
+  igst_percent: Number(d.igst_percent) || 0,
+  cgst_amount: Number(d.cgst_amount) || 0,
+  sgst_amount: Number(d.sgst_amount) || 0,
+  igst_amount: Number(d.igst_amount) || 0,
+  grand_total: Number(d.grand_total) || 0,
+  created_at: d.created_at || new Date().toISOString(),
+  updated_at: d.updated_at || new Date().toISOString(),
+  clients: clients ?? undefined,
+});
+
+// Fetch each distinct client once, all in parallel (instead of one sequential read per invoice)
+const fetchClientsByIds = async (ids: string[]) => {
+  const unique = [...new Set(ids.filter(Boolean))];
+  const snaps = await Promise.all(unique.map(id => getDoc(doc(db, "clients", id))));
+  const map = new Map<string, Client>();
+  snaps.forEach(snap => {
+    if (snap.exists()) map.set(snap.id, snap.data() as Client);
+  });
+  return map;
+};
+
+// Convert a list of invoice docs to Invoices with their client data attached
+const withClients = async (docs: QueryDocumentSnapshot<DocumentData>[]) => {
+  const clientMap = await fetchClientsByIds(docs.map(d => d.data().client_id));
+  return docs.map(d => toInvoice(d.id, d.data(), clientMap.get(d.data().client_id) ?? null));
+};
+
+export const useInvoices = ({ autoFetch = true }: { autoFetch?: boolean } = {}) => {
   const [invoices, setInvoices] = useState<Invoice[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(autoFetch);
   const { toast } = useToast();
 
   const fetchInvoices = useCallback(async () => {
@@ -68,49 +117,7 @@ export const useInvoices = () => {
       const q = query(invoicesRef, orderBy("created_at", "desc"));
       const querySnapshot = await getDocs(q);
       
-      const invoicesData: Invoice[] = [];
-      
-      // Fetch client data for each invoice
-      for (const docSnap of querySnapshot.docs) {
-        const invoiceData = docSnap.data();
-        let clientData = null;
-        
-        if (invoiceData.client_id) {
-          const clientDoc = await getDoc(doc(db, "clients", invoiceData.client_id));
-          if (clientDoc.exists()) {
-            clientData = clientDoc.data() as Client;
-          }
-        }
-        
-        invoicesData.push({
-          id: docSnap.id,
-          book_no: invoiceData.book_no || null,
-          invoice_no: invoiceData.invoice_no || "",
-          invoice_date: invoiceData.invoice_date || "",
-          state: invoiceData.state || null,
-          code: invoiceData.code || null,
-          despatched_by: invoiceData.despatched_by || null,
-          lr_number: invoiceData.lr_number || null,
-          date_of_supply: invoiceData.date_of_supply || null,
-          place_of_supply: invoiceData.place_of_supply || null,
-          customer_address: invoiceData.customer_address || null,
-          customer_gstin: invoiceData.customer_gstin || null,
-          customer_state: invoiceData.customer_state || null,
-          customer_code: invoiceData.customer_code || null,
-          client_id: invoiceData.client_id || "",
-          subtotal: Number(invoiceData.subtotal) || 0,
-          cgst_percent: Number(invoiceData.cgst_percent) || 0,
-          sgst_percent: Number(invoiceData.sgst_percent) || 0,
-          igst_percent: Number(invoiceData.igst_percent) || 0,
-          cgst_amount: Number(invoiceData.cgst_amount) || 0,
-          sgst_amount: Number(invoiceData.sgst_amount) || 0,
-          igst_amount: Number(invoiceData.igst_amount) || 0,
-          grand_total: Number(invoiceData.grand_total) || 0,
-          created_at: invoiceData.created_at || new Date().toISOString(),
-          updated_at: invoiceData.updated_at || new Date().toISOString(),
-          clients: clientData
-        });
-      }
+      const invoicesData = await withClients(querySnapshot.docs);
       
       setInvoices(invoicesData);
     } catch (error: any) {
@@ -129,56 +136,11 @@ export const useInvoices = () => {
     try {
       setLoading(true);
       const invoicesRef = collection(db, "invoices");
-      const q = query(invoicesRef, orderBy("created_at", "desc"));
-      
+      // Query only this client's invoices (sorted client-side to avoid needing a composite index)
+      const q = query(invoicesRef, where("client_id", "==", clientId));
       const querySnapshot = await getDocs(q);
-      const invoicesData: Invoice[] = [];
-      
-      for (const docSnap of querySnapshot.docs) {
-        const invoiceData = docSnap.data();
-        
-        // Filter by client
-        if (invoiceData.client_id !== clientId) {
-          continue;
-        }
-        
-        let clientData = null;
-        if (invoiceData.client_id) {
-          const clientDoc = await getDoc(doc(db, "clients", invoiceData.client_id));
-          if (clientDoc.exists()) {
-            clientData = clientDoc.data() as Client;
-          }
-        }
-        
-        invoicesData.push({
-          id: docSnap.id,
-          book_no: invoiceData.book_no || null,
-          invoice_no: invoiceData.invoice_no || "",
-          invoice_date: invoiceData.invoice_date || "",
-          state: invoiceData.state || null,
-          code: invoiceData.code || null,
-          despatched_by: invoiceData.despatched_by || null,
-          lr_number: invoiceData.lr_number || null,
-          date_of_supply: invoiceData.date_of_supply || null,
-          place_of_supply: invoiceData.place_of_supply || null,
-          customer_address: invoiceData.customer_address || null,
-          customer_gstin: invoiceData.customer_gstin || null,
-          customer_state: invoiceData.customer_state || null,
-          customer_code: invoiceData.customer_code || null,
-          client_id: invoiceData.client_id || "",
-          subtotal: Number(invoiceData.subtotal) || 0,
-          cgst_percent: Number(invoiceData.cgst_percent) || 0,
-          sgst_percent: Number(invoiceData.sgst_percent) || 0,
-          igst_percent: Number(invoiceData.igst_percent) || 0,
-          cgst_amount: Number(invoiceData.cgst_amount) || 0,
-          sgst_amount: Number(invoiceData.sgst_amount) || 0,
-          igst_amount: Number(invoiceData.igst_amount) || 0,
-          grand_total: Number(invoiceData.grand_total) || 0,
-          created_at: invoiceData.created_at || new Date().toISOString(),
-          updated_at: invoiceData.updated_at || new Date().toISOString(),
-          clients: clientData
-        });
-      }
+      const invoicesData = await withClients(querySnapshot.docs);
+      invoicesData.sort((x, y) => y.created_at.localeCompare(x.created_at));
       
       return invoicesData;
     } catch (error: any) {
@@ -204,64 +166,33 @@ export const useInvoices = () => {
       
       const invoiceData = invoiceDoc.data();
       
-      // Fetch client
-      let clientData = null;
-      if (invoiceData.client_id) {
-        const clientDoc = await getDoc(doc(db, "clients", invoiceData.client_id));
-        if (clientDoc.exists()) {
-          clientData = clientDoc.data() as Client;
-        }
-      }
-      
-      // Fetch items
-      const itemsRef = collection(db, "invoice_items");
-      const q = query(
-        itemsRef, 
+      // Fetch client and items in parallel
+      const itemsQuery = query(
+        collection(db, "invoice_items"),
         where("invoice_id", "==", invoiceId),
         orderBy("sr_no")
       );
+      const [clientMap, itemsSnapshot] = await Promise.all([
+        fetchClientsByIds([invoiceData.client_id]),
+        getDocs(itemsQuery),
+      ]);
       
-      const itemsSnapshot = await getDocs(q);
-      const items = itemsSnapshot.docs.map(docSnap => ({
-        id: docSnap.id,
-        invoice_id: docSnap.data().invoice_id || "",
-        sr_no: Number(docSnap.data().sr_no) || 0,
-        particular: docSnap.data().particular || "",
-        hsn_code: docSnap.data().hsn_code || null,
-        per_pic: docSnap.data().per_pic || null,
-        qty: Number(docSnap.data().qty) || 0,
-        rate: Number(docSnap.data().rate) || 0,
-        amount: Number(docSnap.data().amount) || 0,
-      })) as InvoiceItem[];
+      const items = itemsSnapshot.docs.map(docSnap => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          invoice_id: d.invoice_id || "",
+          sr_no: Number(d.sr_no) || 0,
+          particular: d.particular || "",
+          hsn_code: d.hsn_code || null,
+          per_pic: d.per_pic || null,
+          qty: Number(d.qty) || 0,
+          rate: Number(d.rate) || 0,
+          amount: Number(d.amount) || 0,
+        };
+      }) as InvoiceItem[];
       
-      const invoice: Invoice = {
-        id: invoiceDoc.id,
-        book_no: invoiceData.book_no || null,
-        invoice_no: invoiceData.invoice_no || "",
-        invoice_date: invoiceData.invoice_date || "",
-        state: invoiceData.state || null,
-        code: invoiceData.code || null,
-        despatched_by: invoiceData.despatched_by || null,
-        lr_number: invoiceData.lr_number || null,
-        date_of_supply: invoiceData.date_of_supply || null,
-        place_of_supply: invoiceData.place_of_supply || null,
-        customer_address: invoiceData.customer_address || null,
-        customer_gstin: invoiceData.customer_gstin || null,
-        customer_state: invoiceData.customer_state || null,
-        customer_code: invoiceData.customer_code || null,
-        client_id: invoiceData.client_id || "",
-        subtotal: Number(invoiceData.subtotal) || 0,
-        cgst_percent: Number(invoiceData.cgst_percent) || 0,
-        sgst_percent: Number(invoiceData.sgst_percent) || 0,
-        igst_percent: Number(invoiceData.igst_percent) || 0,
-        cgst_amount: Number(invoiceData.cgst_amount) || 0,
-        sgst_amount: Number(invoiceData.sgst_amount) || 0,
-        igst_amount: Number(invoiceData.igst_amount) || 0,
-        grand_total: Number(invoiceData.grand_total) || 0,
-        created_at: invoiceData.created_at || new Date().toISOString(),
-        updated_at: invoiceData.updated_at || new Date().toISOString(),
-        clients: clientData
-      };
+      const invoice = toInvoice(invoiceDoc.id, invoiceData, clientMap.get(invoiceData.client_id) ?? null);
       
       return {
         invoice,
@@ -341,6 +272,7 @@ export const useInvoices = () => {
         clients: undefined
       };
       
+      invalidateClientsCache();
       // Update local state
       setInvoices(prev => [newInvoice, ...prev]);
       
@@ -432,6 +364,7 @@ export const useInvoices = () => {
         await Promise.all(createPromises);
       }
       
+      invalidateClientsCache();
       // Update local state
       setInvoices(prev => prev.map(inv => 
         inv.id === invoiceId 
@@ -471,6 +404,7 @@ export const useInvoices = () => {
       // Delete invoice
       await deleteDoc(doc(db, "invoices", invoiceId));
       
+      invalidateClientsCache();
       // Update local state
       setInvoices(prev => prev.filter(inv => inv.id !== invoiceId));
       
@@ -548,58 +482,14 @@ export const useInvoices = () => {
 
   const getInvoicesByDateRange = async (startDate: string, endDate: string) => {
     try {
-      // Fetch all and filter by date
       const invoicesRef = collection(db, "invoices");
-      const querySnapshot = await getDocs(invoicesRef);
-      
-      const invoicesData: Invoice[] = [];
-      
-      for (const docSnap of querySnapshot.docs) {
-        const invoiceData = docSnap.data();
-        
-        // Check if invoice date is within range
-        const invoiceDate = invoiceData.invoice_date;
-        if (invoiceDate < startDate || invoiceDate > endDate) {
-          continue;
-        }
-        
-        let clientData = null;
-        if (invoiceData.client_id) {
-          const clientDoc = await getDoc(doc(db, "clients", invoiceData.client_id));
-          if (clientDoc.exists()) {
-            clientData = clientDoc.data() as Client;
-          }
-        }
-        
-        invoicesData.push({
-          id: docSnap.id,
-          book_no: invoiceData.book_no || null,
-          invoice_no: invoiceData.invoice_no || "",
-          invoice_date: invoiceData.invoice_date || "",
-          state: invoiceData.state || null,
-          code: invoiceData.code || null,
-          despatched_by: invoiceData.despatched_by || null,
-          lr_number: invoiceData.lr_number || null,
-          date_of_supply: invoiceData.date_of_supply || null,
-          place_of_supply: invoiceData.place_of_supply || null,
-          customer_address: invoiceData.customer_address || null,
-          customer_gstin: invoiceData.customer_gstin || null,
-          customer_state: invoiceData.customer_state || null,
-          customer_code: invoiceData.customer_code || null,
-          client_id: invoiceData.client_id || "",
-          subtotal: Number(invoiceData.subtotal) || 0,
-          cgst_percent: Number(invoiceData.cgst_percent) || 0,
-          sgst_percent: Number(invoiceData.sgst_percent) || 0,
-          igst_percent: Number(invoiceData.igst_percent) || 0,
-          cgst_amount: Number(invoiceData.cgst_amount) || 0,
-          sgst_amount: Number(invoiceData.sgst_amount) || 0,
-          igst_amount: Number(invoiceData.igst_amount) || 0,
-          grand_total: Number(invoiceData.grand_total) || 0,
-          created_at: invoiceData.created_at || new Date().toISOString(),
-          updated_at: invoiceData.updated_at || new Date().toISOString(),
-          clients: clientData
-        });
-      }
+      const q = query(
+        invoicesRef,
+        where("invoice_date", ">=", startDate),
+        where("invoice_date", "<=", endDate)
+      );
+      const querySnapshot = await getDocs(q);
+      const invoicesData = await withClients(querySnapshot.docs);
       
       // Sort by date descending
       invoicesData.sort((a, b) => b.invoice_date.localeCompare(a.invoice_date));
@@ -617,8 +507,8 @@ export const useInvoices = () => {
   };
 
   useEffect(() => {
-    fetchInvoices();
-  }, [fetchInvoices]);
+    if (autoFetch) fetchInvoices();
+  }, [fetchInvoices, autoFetch]);
 
   return {
     invoices,

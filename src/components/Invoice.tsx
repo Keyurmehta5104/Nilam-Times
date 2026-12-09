@@ -51,7 +51,7 @@ const Invoice = () => {
   const printLockRef = useRef(false);
   const printTimerRef = useRef<number | null>(null);
   const { getOrCreateClient, clients } = useClients();
-  const { createInvoice } = useInvoices();
+  const { createInvoice } = useInvoices({ autoFetch: false });
   const { toast } = useToast();
   const navigate = useNavigate();
   const isMobile = useIsMobile();

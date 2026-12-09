@@ -14,7 +14,7 @@ const Search = () => {
   const [totalAmount, setTotalAmount] = useState(0);
 
   const { clients, searchClients, loading: clientsLoading } = useClients();
-  const { fetchInvoicesByClient, loading: invoicesLoading } = useInvoices();
+  const { fetchInvoicesByClient, loading: invoicesLoading } = useInvoices({ autoFetch: false });
   const navigate = useNavigate();
 
   const handleSearch = () => {
