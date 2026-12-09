@@ -362,6 +362,11 @@ const InvoiceSheet = ({
     );
   };
 
+  const addressLines = (data.customerAddress || "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+
   // Read-only/print: only show the taxes that apply (e.g. hide IGST 0% on Gujarat bills)
   const showTax = (percent: number) => !readOnly || percent > 0;
 
@@ -406,10 +411,25 @@ const InvoiceSheet = ({
                     </div>
 
                     <div className="bill-party-value bill-party-address">
-                      {renderField("customerAddress", data.customerAddress, {
-                        multiline: true,
-                        className: "uppercase",
-                      })}
+                      {readOnly ? (
+                        // Last address line (city / PIN) in bold, as in the sample bill
+                        <div className="bill-field-value uppercase">
+                          {addressLines.map((line, i) => (
+                            <div
+                              key={i}
+                              className={i === addressLines.length - 1 && addressLines.length > 1 ? "strong" : ""}
+                            >
+                              {line}
+                            </div>
+                          ))}
+                          {addressLines.length === 0 && "\u00A0"}
+                        </div>
+                      ) : (
+                        renderField("customerAddress", data.customerAddress, {
+                          multiline: true,
+                          className: "uppercase",
+                        })
+                      )}
                     </div>
 
                     <span className="bill-party-label">Place of Supply</span>
@@ -447,6 +467,7 @@ const InvoiceSheet = ({
                         <td className="bill-colon">:</td>
                         <td>
                           {renderField("invoiceNo", data.invoiceNo, {
+                            className: "bold",
                             placeholder: "626",
                             displayValue: normalizeInvoiceNumber(data.invoiceNo),
                           })}
@@ -458,6 +479,7 @@ const InvoiceSheet = ({
                         <td>
                           {renderField("invoiceDate", data.invoiceDate, {
                             type: "date",
+                            className: "bold",
                           })}
                         </td>
                       </tr>
